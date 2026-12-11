@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { Save, ChevronDown, ArrowUpDown, ArrowUp, ArrowDown, Loader2 } from 'lucide-react';
+import { API_BASE_URL } from '../config/api';
 
 interface StockItem {
   sort: number;
@@ -15,6 +16,7 @@ interface DividendDetailItem {
   payDate: string;
   payAmount: string;
   changeDate: string;
+  initialChangeDate: string;
 }
 
 interface StockDayContentProps {
@@ -28,6 +30,7 @@ export default function StockDayContent({ isGuest = false }: StockDayContentProp
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isDivLoading, setIsDivLoading] = useState<boolean>(false);
+  const [isSavingDivYear, setIsSavingDivYear] = useState<boolean>(false);
   // 초기값 null: 헤더 클릭 전까지는 JSON 데이터 순서 그대로 표시
   const [sortConfig, setSortConfig] = useState<{ key: SortKey; direction: 'asc' | 'desc' } | null>(null);
 
@@ -35,11 +38,16 @@ export default function StockDayContent({ isGuest = false }: StockDayContentProp
   const [stockList, setStockList] = useState<StockItem[]>([]);
   const [dividendDetailList, setDividendDetailList] = useState<DividendDetailItem[]>([]);
 
+  const selectedStock = useMemo(() => {
+    const found = stockList.find((_, idx) => `${_.code}-${idx}` === selectedRowKey);
+    return found ?? stockList[0] ?? null;
+  }, [stockList, selectedRowKey]);
+
   // 우측 배당 상세 내역 조회 함수
   const fetchDividendDetail = useCallback(async (stockItem: StockItem) => {
     setIsDivLoading(true);
     try {
-      const response = await fetch('https://musicholicstockapi.vercel.app/api/dvds/dvdmt', {
+      const response = await fetch(`${API_BASE_URL}/api/dvds/dvdmt`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -60,15 +68,19 @@ export default function StockDayContent({ isGuest = false }: StockDayContentProp
         ? data
         : (data.data ?? data.items ?? data.dvds ?? data.list ?? []);
 
-      const mappedDivList: DividendDetailItem[] = rawDivList.map((div: any) => ({
-        recordDate: String(div.dvd_std_day ?? ''),
-        payDate: String(div.dvd_pay_day ?? ''),
-        payAmount:
-          div.dvd_amt !== null && div.dvd_amt !== undefined
-            ? Number(div.dvd_amt).toLocaleString('ko-KR')
-            : '',
-        changeDate: String(div.dvd_std_year ?? ''),
-      }));
+      const mappedDivList: DividendDetailItem[] = rawDivList.map((div: any) => {
+        const stdYear = div.dvd_std_year != null ? String(div.dvd_std_year) : '';
+        return {
+          recordDate: String(div.dvd_std_day ?? ''),
+          payDate: String(div.dvd_pay_day ?? ''),
+          payAmount:
+            div.dvd_amt !== null && div.dvd_amt !== undefined
+              ? Number(div.dvd_amt).toLocaleString('ko-KR')
+              : '',
+          changeDate: stdYear,
+          initialChangeDate: stdYear,
+        };
+      });
 
       setDividendDetailList(mappedDivList);
     } catch (error) {
@@ -79,6 +91,61 @@ export default function StockDayContent({ isGuest = false }: StockDayContentProp
     }
   }, []);
 
+  // 우측 배당기준년 수정사항 저장 (/api/dvds/dvdmt-year)
+  const handleSaveDividendYears = async () => {
+    if (isGuest || isSavingDivYear) return;
+
+    if (!selectedStock?.code) {
+      alert('선택된 종목이 없습니다.');
+      return;
+    }
+
+    const modifiedItems = dividendDetailList.filter(
+      (div) => div.changeDate !== div.initialChangeDate
+    );
+
+    if (modifiedItems.length === 0) {
+      alert('수정된 배당기준년이 없습니다.');
+      return;
+    }
+
+    setIsSavingDivYear(true);
+    try {
+      await Promise.all(
+        modifiedItems.map(async (div) => {
+          const response = await fetch(`${API_BASE_URL}/api/dvds/dvdmt-year`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              stock_code: selectedStock.code,
+              dvd_std_day: div.recordDate.replace(/-/g, '').trim(),
+              dvd_std_year: div.changeDate.trim(),
+            }),
+          });
+
+          if (!response.ok) {
+            throw new Error(`HTTP error! status: ${response.status}`);
+          }
+        })
+      );
+
+      setDividendDetailList((prev) =>
+        prev.map((div) => ({
+          ...div,
+          initialChangeDate: div.changeDate,
+        }))
+      );
+      alert('배당기준년이 저장되었습니다.');
+    } catch (error) {
+      console.error('배당기준년 저장 실패:', error);
+      alert('배당기준년 저장 중 오류가 발생했습니다.');
+    } finally {
+      setIsSavingDivYear(false);
+    }
+  };
+
   // 왼쪽 그리드 조회 함수 (JSON 내려온 순서 그대로 반영)
   const handleSearch = useCallback(async (keywordOverride?: string) => {
     setIsLoading(true);
@@ -86,7 +153,7 @@ export default function StockDayContent({ isGuest = false }: StockDayContentProp
     try {
       const currentKeyword = (keywordOverride !== undefined ? keywordOverride : searchKeyword).trim();
 
-      const response = await fetch('https://musicholicstockapi.vercel.app/api/stocks/stockmt-std', {
+      const response = await fetch(`${API_BASE_URL}/api/stocks/stockmt-std`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -172,6 +239,16 @@ export default function StockDayContent({ isGuest = false }: StockDayContentProp
   const handleRowClick = (item: StockItem, rowKey: string) => {
     setSelectedRowKey(rowKey);
     fetchDividendDetail(item);
+  };
+
+  // 우측 배당기준년 수정 핸들러 (게스트일 때는 변경 불가)
+  const handleChangeYear = (rowIndex: number, value: string) => {
+    if (isGuest) return;
+    setDividendDetailList((prev) =>
+      prev.map((item, idx) =>
+        idx === rowIndex ? { ...item, changeDate: value } : item
+      )
+    );
   };
 
   // 헤더 클릭 시 정렬 토글 (오름차순 -> 내림차순 -> 해제)
@@ -403,8 +480,18 @@ export default function StockDayContent({ isGuest = false }: StockDayContentProp
           {/* 우측 상단 저장 버튼 바 */}
           <div className="h-12 px-4 bg-[#f8fafc] border-b border-slate-300 flex items-center justify-end shrink-0">
             {!isGuest && (
-              <button className="bg-[#0066e6] hover:bg-[#0055c2] text-white text-xs font-semibold px-5 py-1.5 rounded-lg shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5">
-                <Save className="w-3.5 h-3.5 text-white" /> 저장
+              <button
+                type="button"
+                onClick={handleSaveDividendYears}
+                disabled={isSavingDivYear}
+                className="bg-[#0066e6] hover:bg-[#0055c2] disabled:bg-blue-400 text-white text-xs font-semibold px-5 py-1.5 rounded-lg shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5"
+              >
+                {isSavingDivYear ? (
+                  <Loader2 className="w-3.5 h-3.5 text-white animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5 text-white" />
+                )}
+                저장
               </button>
             )}
           </div>
@@ -430,6 +517,7 @@ export default function StockDayContent({ isGuest = false }: StockDayContentProp
                 ) : (
                   dividendDetailList.map((div, idx) => {
                     const isFirstRow = idx === 0;
+                    const isModified = div.changeDate !== div.initialChangeDate;
                     return (
                       <tr key={idx} className={`transition-colors ${isFirstRow ? 'bg-blue-50/80 font-medium' : 'hover:bg-blue-50/40'}`}>
                         <td className={`py-1.5 px-3 text-center border-r border-slate-200 ${isFirstRow ? 'text-blue-700 font-semibold bg-blue-200/50' : 'text-slate-800'}`}>
@@ -437,7 +525,22 @@ export default function StockDayContent({ isGuest = false }: StockDayContentProp
                         </td>
                         <td className="py-1.5 px-3 text-center text-slate-800 border-r border-slate-200">{div.payDate}</td>
                         <td className="py-1.5 px-3 text-right font-medium text-slate-900 border-r border-slate-200">{div.payAmount}</td>
-                        <td className="py-1.5 px-3 text-center text-slate-600">{div.changeDate}</td>
+                        <td className="py-1 px-2 text-center">
+                          <input
+                            type="text"
+                            value={div.changeDate}
+                            disabled={isGuest}
+                            readOnly={isGuest}
+                            onChange={(e) => handleChangeYear(idx, e.target.value)}
+                            className={`w-full text-center text-[12px] bg-transparent border border-transparent hover:border-slate-300 focus:border-blue-500 focus:bg-white rounded px-1.5 py-0.5 focus:outline-none disabled:hover:border-transparent disabled:cursor-default ${
+                              isModified
+                                ? 'text-red-600 font-semibold'
+                                : isGuest
+                                ? 'text-slate-500'
+                                : 'text-slate-800'
+                            }`}
+                          />
+                        </td>
                       </tr>
                     );
                   })
