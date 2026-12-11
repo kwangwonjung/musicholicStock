@@ -17,9 +17,20 @@ interface DividendDetailItem {
   changeDate: string;
 }
 
+interface StockDayContentProps {
+  isGuest?: boolean;
+}
+
 type SortKey = keyof StockItem;
 
-export default function StockDayContent() {
+export default function StockDayContent({ isGuest: isGuestProp }: StockDayContentProps) {
+  // 실제 앱의 게스트 판별 로직에 맞게 연결하세요 (예: authContext.isGuest, role === 'guest', localStorage 등)
+  const isGuest =
+    isGuestProp ??
+    (typeof window !== 'undefined' &&
+      (localStorage.getItem('isGuest') === 'true' ||
+        localStorage.getItem('role') === 'guest'));
+
   const [selectedRowKey, setSelectedRowKey] = useState<string>('');
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -312,7 +323,7 @@ export default function StockDayContent() {
                   </th>
                   <th
                     onClick={() => handleSort('name')}
-                    className="h-8 px-3 text-center border-r border-slate-300 cursor-pointer hover:bg-slate-200/70 transition-colors group"
+                    className={`h-8 px-3 text-center ${!isGuest ? 'border-r border-slate-300' : ''} cursor-pointer hover:bg-slate-200/70 transition-colors group`}
                   >
                     <div className="flex items-center justify-center gap-1 leading-none">
                       <span>종목명</span>
@@ -321,7 +332,7 @@ export default function StockDayContent() {
                   </th>
                   <th
                     onClick={() => handleSort('regNo')}
-                    className="h-8 px-3 text-center border-r border-slate-300 w-36 cursor-pointer hover:bg-slate-200/70 transition-colors group"
+                    className={`h-8 px-3 text-center ${!isGuest ? 'border-r border-slate-300' : ''} w-36 cursor-pointer hover:bg-slate-200/70 transition-colors group`}
                   >
                     <div className="flex items-center justify-center gap-1 leading-none">
                       <span>법인번호</span>
@@ -330,28 +341,30 @@ export default function StockDayContent() {
                   </th>
                   <th
                     onClick={() => handleSort('divFilter')}
-                    className="h-8 px-3 text-center border-r border-slate-300 w-28 cursor-pointer hover:bg-slate-200/70 transition-colors group"
+                    className={`h-8 px-3 text-center ${!isGuest ? 'border-r border-slate-300' : ''} w-28 cursor-pointer hover:bg-slate-200/70 transition-colors group`}
                   >
                     <div className="flex items-center justify-center gap-1 leading-none">
                       <span>배당필터</span>
                       {renderSortIcon('divFilter')}
                     </div>
                   </th>
-                  <th
-                    onClick={() => handleSort('hold')}
-                    className="h-8 px-3 text-center w-16 cursor-pointer hover:bg-slate-200/70 transition-colors group"
-                  >
-                    <div className="flex items-center justify-center gap-1 leading-none">
-                      <span>보유</span>
-                      {renderSortIcon('hold')}
-                    </div>
-                  </th>
+                  {!isGuest && (
+                    <th
+                      onClick={() => handleSort('hold')}
+                      className="h-8 px-3 text-center w-16 cursor-pointer hover:bg-slate-200/70 transition-colors group"
+                    >
+                      <div className="flex items-center justify-center gap-1 leading-none">
+                        <span>보유</span>
+                        {renderSortIcon('hold')}
+                      </div>
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 bg-white">
                 {displayedStockList.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-slate-400">
+                    <td colSpan={isGuest ? 6 : 7} className="py-10 text-center text-slate-400">
                       {isLoading ? '조회 중입니다...' : '조회된 종목 데이터가 없습니다.'}
                     </td>
                   </tr>
@@ -371,12 +384,14 @@ export default function StockDayContent() {
                         </td>
                         <td className="py-1.5 px-3 text-center text-slate-700 border-r border-slate-200">{item.sort}</td>
                         <td className="py-1.5 px-3 text-center font-mono font-medium text-blue-600 border-r border-slate-200">{item.code}</td>
-                        <td className="py-1.5 px-3 text-slate-900 border-r border-slate-200 font-medium">{item.name}</td>
-                        <td className="py-1.5 px-3 text-center font-mono text-slate-700 border-r border-slate-200">{item.regNo}</td>
-                        <td className="py-1.5 px-3 text-center text-slate-700 border-r border-slate-200">{item.divFilter}</td>
-                        <td className="py-1.5 px-3 text-center" onClick={(e) => e.stopPropagation()}>
-                          <input type="checkbox" checked={item.hold} readOnly className="rounded border-slate-300 text-blue-600 w-3.5 h-3.5" />
-                        </td>
+                        <td className={`py-1.5 px-3 text-slate-900 ${!isGuest ? 'border-r border-slate-200' : ''} font-medium`}>{item.name}</td>
+                        <td className={`py-1.5 px-3 text-center font-mono text-slate-700 ${!isGuest ? 'border-r border-slate-200' : ''}`}>{item.regNo}</td>
+                        <td className={`py-1.5 px-3 text-center text-slate-700 ${!isGuest ? 'border-r border-slate-200' : ''}`}>{item.divFilter}</td>
+                        {!isGuest && (
+                          <td className="py-1.5 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                            <input type="checkbox" checked={item.hold} readOnly className="rounded border-slate-300 text-blue-600 w-3.5 h-3.5" />
+                          </td>
+                        )}
                       </tr>
                     );
                   })

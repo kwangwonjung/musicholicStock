@@ -18,6 +18,7 @@ interface Design3DashboardProps {
 export default function Design3Dashboard({ session, onLogout }: Design3DashboardProps) {
   // Sidebar에서 허용하는 타입('dashboard' | 'schedule')과 일치시킵니다.
   const [activeMenu, setActiveMenu] = useState<'dashboard' | 'schedule'>('dashboard');
+  const isGuest = session.role === 'GUEST' || session.isReadOnly;
 
   return (
     <div className="flex w-full h-screen bg-[#f0f4f9] font-sans overflow-hidden text-slate-800">
@@ -37,7 +38,7 @@ export default function Design3Dashboard({ session, onLogout }: Design3Dashboard
       )}
 
       {activeMenu === 'schedule' && (
-        <StockDayContent />
+        <StockDayContent isGuest={isGuest} />
       )}
 
     </div>
