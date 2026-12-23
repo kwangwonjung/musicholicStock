@@ -12,6 +12,7 @@ import {
   Calendar as CalendarIcon,
   ChevronDown,
   RefreshCw,
+  RotateCw,
   Loader2,
   HelpCircle,
   FileSpreadsheet,
@@ -47,6 +48,9 @@ interface StockSumItem {
   stock_code: string;
   stock_name: string;
   last_price: number | null;
+  target_price: number | null;
+  target_price_85: number | null;
+  target_price_89: number | null;
   stock_avg: number | null;
   today_stock_avg: number | null;
   stock_stdevp: number | null;
@@ -246,6 +250,9 @@ const normalizeStockSumItem = (raw: Record<string, unknown>): StockSumItem => ({
   stock_code: String(raw.stock_code ?? ''),
   stock_name: String(raw.stock_name ?? ''),
   last_price: toNullableNumber(raw.last_price),
+  target_price: toNullableNumber(raw.target_price),
+  target_price_85: toNullableNumber(raw.target_price_85),
+  target_price_89: toNullableNumber(raw.target_price_89),
   stock_avg: toNullableNumber(raw.stock_avg),
   today_stock_avg: toNullableNumber(raw.today_stock_avg),
   stock_stdevp: toNullableNumber(raw.stock_stdevp),
@@ -284,6 +291,7 @@ export default function DashboardContent({
   // 종목 집계 그리드 상태
   const [stockData, setStockData] = useState<StockSumItem[]>([]);
   const [isStockLoading, setIsStockLoading] = useState<boolean>(false);
+  const [loadingRowCodes, setLoadingRowCodes] = useState<Record<string, boolean>>({});
   const [errorMsg, setErrorMsg] = useState<string>('');
 
   // 테이블 정렬 상태
@@ -320,26 +328,7 @@ export default function DashboardContent({
 
   const didInitRef = useRef(false);
   const prevReadOnlyRef = useRef(isReadOnly);
-
-  useEffect(() => {
-    if (prevReadOnlyRef.current === isReadOnly) return;
-    prevReadOnlyRef.current = isReadOnly;
-
-    setFilters((prev) => ({
-      ...prev,
-      holding: isReadOnly ? false : prev.holding,
-    }));
-    if (isReadOnly && sortKey === 'stock_yn') {
-      setSortKey(null);
-    }
-    if (selectedPeriodRef.current) {
-      fetchStockSum({
-        from_yyyymm: selectedPeriodRef.current.from_yyyymm,
-        to_yyyymm: selectedPeriodRef.current.to_yyyymm,
-        dis_yyyymm: selectedPeriodRef.current.dis_yyyymm,
-      });
-    }
-  }, [isReadOnly, sortKey]);
+  const prevTargetPriceRef = useRef(filters.targetPrice);
 
   const toggleFilter = (key: keyof FilterState) => {
     if (key === 'holding' && isReadOnlyRef.current) return;
@@ -351,6 +340,69 @@ export default function DashboardContent({
     if (!code) return;
     const url = `https://stock.naver.com/domestic/stock/${encodeURIComponent(code)}/price`;
     window.open(url, `naver_stock_${code}`, 'noopener,noreferrer,width=1280,height=860');
+  };
+
+  const handleRefreshRowWithTarget = async (stockCode: string) => {
+    const code = stockCode.trim();
+    const targetPeriod = selectedPeriodRef.current;
+    if (!code || !targetPeriod || isKospi(code)) return;
+    if (loadingRowCodes[code]) return;
+
+    const currentFilters = latestFiltersRef.current;
+    const holdingFlag = isReadOnlyRef.current ? '' : toYnFlag(currentFilters.holding);
+
+    setLoadingRowCodes((prev) => ({ ...prev, [code]: true }));
+    try {
+      const response = await fetch(`${API_BASE}/api/stocks/stock-sum`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from_yyyymm: targetPeriod.from_yyyymm,
+          to_yyyymm: targetPeriod.to_yyyymm,
+          stock_code: code,
+          kospi_100: toYnFlag(currentFilters.kospi100),
+          kospi_200: toYnFlag(currentFilters.kospi200),
+          krx_100: toYnFlag(currentFilters.krx100),
+          korea_value: toYnFlag(currentFilters.koreaValue),
+          kospi_highdiv50: toYnFlag(currentFilters.highDividend50),
+          kospi_growth50: toYnFlag(currentFilters.dividendGrowth50),
+          krx_reits: toYnFlag(currentFilters.krxReits),
+          stock_yn: holdingFlag,
+          target_price: 'Y',
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const json: StockSumResponse | Record<string, unknown>[] = await response.json();
+      const rawList = Array.isArray(json)
+        ? json
+        : Array.isArray(json.data)
+        ? json.data
+        : [];
+
+      const matched = rawList
+        .map((row) => normalizeStockSumItem(row as Record<string, unknown>))
+        .find((item) => item.stock_code.trim() === code);
+
+      if (matched) {
+        setStockData((prev) =>
+          prev.map((item) => (item.stock_code.trim() === code ? matched : item))
+        );
+      }
+    } catch (error) {
+      console.error(`단일 종목 전체 갱신 실패 (${code}):`, error);
+    } finally {
+      setLoadingRowCodes((prev) => {
+        const next = { ...prev };
+        delete next[code];
+        return next;
+      });
+    }
   };
 
   const handleSort = (key: SortKey) => {
@@ -409,9 +461,9 @@ export default function DashboardContent({
       base['평균'] = row.stock_avg;
       base['차이'] = row.diff_avg;
       base['Rate'] = row.rate;
-      base['Target(85%)'] = null;
-      base['Target(89%)'] = null;
-      base['Target'] = null;
+      base['Target(85%)'] = row.target_price_85;
+      base['Target(89%)'] = row.target_price_89;
+      base['Target'] = row.target_price;
       base['배당(%)-2'] = row.dvd_rate_02;
       base['배당(%)-3'] = row.dvd_rate_03;
       base['배당(금액)-1'] = row.dvd_amt_01;
@@ -465,6 +517,7 @@ export default function DashboardContent({
             kospi_growth50: toYnFlag(currentFilters.dividendGrowth50),
             krx_reits: toYnFlag(currentFilters.krxReits),
             stock_yn: holdingFlag,
+            target_price: toYnFlag(currentFilters.targetPrice),
           }),
         });
 
@@ -522,6 +575,39 @@ export default function DashboardContent({
     },
     []
   );
+
+  useEffect(() => {
+    if (prevReadOnlyRef.current === isReadOnly) return;
+    prevReadOnlyRef.current = isReadOnly;
+
+    setFilters((prev) => ({
+      ...prev,
+      holding: isReadOnly ? false : prev.holding,
+    }));
+    if (isReadOnly && sortKey === 'stock_yn') {
+      setSortKey(null);
+    }
+    if (selectedPeriodRef.current) {
+      fetchStockSum({
+        from_yyyymm: selectedPeriodRef.current.from_yyyymm,
+        to_yyyymm: selectedPeriodRef.current.to_yyyymm,
+        dis_yyyymm: selectedPeriodRef.current.dis_yyyymm,
+      });
+    }
+  }, [isReadOnly, sortKey, fetchStockSum]);
+
+  useEffect(() => {
+    if (prevTargetPriceRef.current === filters.targetPrice) return;
+    prevTargetPriceRef.current = filters.targetPrice;
+
+    if (selectedPeriodRef.current) {
+      fetchStockSum({
+        from_yyyymm: selectedPeriodRef.current.from_yyyymm,
+        to_yyyymm: selectedPeriodRef.current.to_yyyymm,
+        dis_yyyymm: selectedPeriodRef.current.dis_yyyymm,
+      });
+    }
+  }, [filters.targetPrice, fetchStockSum]);
 
   const fetchStockPeriods = useCallback(async () => {
     setIsPeriodsLoading(true);
@@ -838,7 +924,7 @@ export default function DashboardContent({
                       }
                     />
                   </th>
-                  <th className="py-2.5 px-3 text-center border-r border-slate-200">목표</th>
+                  <th className="py-2.5 px-3 text-center border-r border-slate-200"> </th>
                   {!isReadOnly && (
                     <th
                       onClick={() => handleSort('stock_yn')}
@@ -961,6 +1047,10 @@ export default function DashboardContent({
                   sortedStockData.map((row, idx) => {
                     const rateHighlightStyle = getRateHighlightStyle(row.rate);
                     const dvdRateAvgStyle = getDvdRateAvgStyle(row.dvd_rate_avg);
+                    const rowCode = row.stock_code.trim();
+                    const isRowLoading = Boolean(loadingRowCodes[rowCode]);
+                    const hasRowTarget = row.target_price !== null;
+                    const rowIsKospi = isKospi(rowCode);
 
                     return (
                       <tr key={`${row.stock_code}-${idx}`} className="hover:bg-blue-50/40 transition-colors">
@@ -968,9 +1058,28 @@ export default function DashboardContent({
                           {row.stock_info}
                         </td>
                         <td className="py-2 px-3 text-center border-r border-slate-100">
-                          <span className="px-1.5 py-0.5 bg-slate-100 text-slate-700 rounded text-[11px] font-medium">
-                            목표
-                          </span>
+                          {rowIsKospi ? (
+                            <span className="text-slate-300">-</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleRefreshRowWithTarget(rowCode)}
+                              disabled={isRowLoading}
+                              title={`${row.stock_name} 전체 지표 + 목표주가 새로고침`}
+                              aria-label={`${row.stock_name} 전체 지표 + 목표주가 새로고침`}
+                              className={`inline-flex items-center justify-center w-6 h-6 rounded-md border transition-colors cursor-pointer disabled:opacity-60 ${
+                                hasRowTarget
+                                  ? 'border-blue-200 bg-blue-50 text-[#0066e6] hover:bg-blue-100'
+                                  : 'border-slate-200 bg-white text-slate-500 hover:border-blue-300 hover:text-[#0066e6]'
+                              }`}
+                            >
+                              {isRowLoading ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <RotateCw className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          )}
                         </td>
                         {!isReadOnly && (
                           <td className="py-2 px-3 text-center font-semibold text-slate-900 border-r border-slate-100">
@@ -1019,9 +1128,15 @@ export default function DashboardContent({
                         >
                           {formatNumber(row.rate, 2)}
                         </td>
-                        <td className="py-2 px-3 text-right text-slate-400 border-r border-slate-100" />
-                        <td className="py-2 px-3 text-right text-slate-400 border-r border-slate-100" />
-                        <td className="py-2 px-3 text-right text-slate-400 border-r border-slate-100" />
+                        <td className="py-2 px-3 text-right text-slate-700 border-r border-slate-100">
+                          {formatClosePrice(row.target_price_85, row.stock_code)}
+                        </td>
+                        <td className="py-2 px-3 text-right text-slate-700 border-r border-slate-100">
+                          {formatClosePrice(row.target_price_89, row.stock_code)}
+                        </td>
+                        <td className="py-2 px-3 text-right text-slate-700 font-medium border-r border-slate-100">
+                          {formatClosePrice(row.target_price, row.stock_code)}
+                        </td>
                         <td className="py-2 px-3 text-right text-slate-700 border-r border-slate-100">
                           {formatNumber(row.dvd_rate_02, 2)}
                         </td>
