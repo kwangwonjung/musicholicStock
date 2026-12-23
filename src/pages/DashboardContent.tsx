@@ -14,7 +14,9 @@ import {
   RefreshCw,
   Loader2,
   HelpCircle,
+  FileSpreadsheet,
 } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { API_BASE_URL } from '../config/api';
 
 interface FilterState {
@@ -384,6 +386,54 @@ export default function DashboardContent({
     });
   }, [stockData, sortKey, sortDirection]);
 
+  const handleExportExcel = () => {
+    if (sortedStockData.length === 0) return;
+
+    const exportRows = sortedStockData.map((row) => {
+      const base: Record<string, string | number | null> = {
+        구분: row.stock_info,
+        목표: '목표',
+      };
+
+      if (!isReadOnly) {
+        base['보유'] = row.stock_yn;
+      }
+
+      base['종목코드'] = row.stock_code;
+      base['종목명'] = row.stock_name;
+      base['배당평균'] = row.dvd_rate_avg;
+      base['배당(%)-1'] = row.dvd_rate_01;
+      base['종가'] = row.last_price;
+      base['평균(50)'] = row.today_stock_avg;
+      base['50차이'] = row.diff_50;
+      base['평균'] = row.stock_avg;
+      base['차이'] = row.diff_avg;
+      base['Rate'] = row.rate;
+      base['Target(85%)'] = null;
+      base['Target(89%)'] = null;
+      base['Target'] = null;
+      base['배당(%)-2'] = row.dvd_rate_02;
+      base['배당(%)-3'] = row.dvd_rate_03;
+      base['배당(금액)-1'] = row.dvd_amt_01;
+      base['배당(금액)-2'] = row.dvd_amt_02;
+      base['배당(금액)-3'] = row.dvd_amt_03;
+
+      return base;
+    });
+
+    const worksheet = XLSX.utils.json_to_sheet(exportRows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, '종목별 투자지표');
+
+    const periodLabel = selectedPeriod
+      ? `${selectedPeriod.from_yyyymm}_${selectedPeriod.to_yyyymm}`
+      : '전체';
+    const todayStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const fileName = `종목별_투자지표_${periodLabel}_${todayStr}.xlsx`;
+
+    XLSX.writeFile(workbook, fileName);
+  };
+
   const fetchStockSum = useCallback(
     async (
       periodOverride?: { from_yyyymm: string; to_yyyymm: string; dis_yyyymm?: string }
@@ -622,7 +672,7 @@ export default function DashboardContent({
             {summaryBasisLabel
               ? summaryBasisLabel
               : selectedPeriod
-              ? ``
+              ? ''
               : '기간 미선택'}
           </span>
           <button
@@ -761,6 +811,16 @@ export default function DashboardContent({
                   <span>헤더 아이콘에 마우스를 올리면 설명이 표시됩니다</span>
                 </span>
                 <span className="text-slate-500 font-medium ml-2">총 {stockData.length}개 종목</span>
+                <button
+                  type="button"
+                  onClick={handleExportExcel}
+                  disabled={sortedStockData.length === 0 || isStockLoading}
+                  title="엑셀 다운로드"
+                  aria-label="엑셀 다운로드"
+                  className="inline-flex items-center justify-center p-1.5 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                </button>
               </div>
             </div>
           </div>
